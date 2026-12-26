@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ur" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b2447">
+<title>MAS قسط کھاتہ</title>
+<link rel="manifest" href="manifest.json">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#eef2f7;color:#0b2447;font-family:'Noto Nastaliq Urdu',serif;line-height:2.1}
+header{background:#0b2447;color:#ffc928;text-align:center;padding:8px;font-size:22px}
+main{max-width:480px;margin:auto;padding:12px}
+input,button{font:inherit;width:100%;box-sizing:border-box;border-radius:10px;padding:6px 12px;margin:5px 0}
+input{border:1px solid #9aabc4;background:#fff}
+button{border:0;background:#0b2447;color:#fff}
+.y{background:#ffc928;color:#0b2447}.r{background:#b3261e}
+.c{background:#fff;border-radius:12px;padding:10px 14px;margin:8px 0}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.row button{width:auto}
+.x{text-decoration:line-through;opacity:.5}
+#msg{color:#b3261e;text-align:center}
+</style>
+</head>
+<body>
+<header>MAS Electronics</header>
+<main><div id="msg" role="status"></div><div id="app">لوڈ ہو رہا ہے…</div></main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,getDoc,onSnapshot,writeBatch} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const app=document.getElementById('app'),msg=document.getElementById('msg');
+const say=t=>msg.textContent=t||'';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const rs=n=>Number(n).toLocaleString('en-US')+' روپے';
+const paid=c=>c.payments.filter(p=>!p.off).reduce((a,p)=>a+p.amt,0);
+const left=c=>c.total-paid(c);
+const today=()=>new Date().getDate();
+const $=id=>document.getElementById(id);
+const on=(id,fn)=>$(id).onclick=fn;
+const fail=e=>say('مسئلہ: '+(e.code||e.message));
+
+let db,auth,list=[],view='list',cur=null,unsub;
+
+async function start(){
+  const t=await (await fetch('config.js',{cache:'no-store'})).text();
+  const cfg={};
+  for(const m of t.matchAll(/(apiKey|authDomain|projectId|storageBucket|messagingSenderId|appId)\s*:\s*["']([^"']+)["']/g)) cfg[m[1]]=m[2];
+  if(!cfg.apiKey) throw new Error('config.js میں سیٹنگ نہیں ملی');
+  const fb=initializeApp(cfg);
+  db=getFirestore(fb); auth=getAuth(fb);
+  if(location.hash==='#customer') return customer();
+  onAuthStateChanged(auth,u=>{
+    unsub&&unsub();
+    if(!u) return login();
+    app.textContent='لوڈ ہو رہا ہے…';
+    unsub=onSnapshot(collection(db,'customers'),s=>{
+      list=s.docs.map(d=>({id:d.id,...d.data()}));
+      if(view!=='form') render();
+    },fail);
+  });
+}
+
+function login(){
+  app.innerHTML=`<input id="e" type="email" placeholder="ای میل" dir="ltr"><input id="p" type="password" placeholder="پاس ورڈ" dir="ltr"><button id="go">مالک لاگ ان</button><button class="y" id="cu">گاہک: اپنا حساب دیکھیں</button>`;
+  on('go',()=>{say();signInWithEmailAndPassword(auth,$('e').value.trim(),$('p').value).catch(()=>say('ای میل یا پاس ورڈ درست نہیں، یا انٹرنیٹ بند ہے'))});
+  on('cu',()=>{location.hash='customer';location.reload()});
+}
+
+function customer(){
+  app.innerHTML=`<input id="ph" inputmode="tel" placeholder="فون نمبر" dir="ltr"><input id="cd" placeholder="خفیہ کوڈ" dir="ltr"><button id="see">حساب دیکھیں</button><div id="out"></div><button class="y" id="back">واپس</button>`;
+  on('back',()=>{location.hash='';location.reload()});
+  on('see',async()=>{
+    say();$('out').innerHTML='';
+    const ph=$('ph').value.replace(/\D/g,''),cd=$('cd').value.trim().toUpperCase();
+    if(!ph||!cd) return say('فون نمبر اور کوڈ لکھیں');
+    try{
+      const s=await getDoc(doc(db,'views',ph+'_'+cd));
+      if(!s.exists()) return say('نمبر یا کوڈ درست نہیں');
+      $('out').innerHTML=summary(s.data())+history(s.data());
+    }catch(e){fail(e)}
+  });
+}
+
+const summary=c=>`<div class="c"><b>${esc(c.name)}</b><br>سامان: ${esc(c.item)}<br>کل رقم: ${rs(c.total)}<br>وصول شدہ: ${rs(paid(c))}<br><b>باقی: ${rs(left(c))}</b><br>ماہانہ قسط: ${rs(c.monthly)}<br>ہر ماہ کی تاریخ: ${c.day}</div>`;
+const history=(c,admin)=>'<div class="c"><b>ادائیگیاں</b>'+(c.payments.length?c.payments.map((p,i)=>`<div class="row ${p.off?'x':''}"><span>${esc(p.date)}: ${rs(p.amt)}</span>${admin&&!p.off?`<button class="r" data-off="${i}">منسوخ</button>`:''}</div>`).join(''):'<br>ابھی کوئی ادائیگی نہیں')+'</div>';
+
+function render(){
+  const c=list.find(x=>x.id===cur);
+  if(view==='one'&&c) return one(c);
+  const due=view==='due';
+  const rows=list.filter(x=>!due||(x.day===today()&&left(x)>0));
+  app.innerHTML=(due?'<button class="y" id="all">تمام گاہک</button>':'<button id="add">+ نیا گاہک</button><button class="y" id="due">آج کی قسط والے</button>')
+   +'<input id="q" placeholder="نام یا فون تلاش کریں">'
+   +(rows.map(x=>`<div class="c row" data-id="${x.id}" role="button" tabindex="0"><span><b>${esc(x.name)}</b><br>${esc(x.phone)}</span><span>باقی<br>${rs(left(x))}</span></div>`).join('')||`<div class="c">${due?'آج کسی کی قسط نہیں':'ابھی کوئی گاہک نہیں۔ "نیا گاہک" دبائیں۔'}</div>`)
+   +(due?'':'<button class="r" id="out">لاگ آؤٹ</button>');
+  if(due) on('all',()=>{view='list';render()});
+  else{on('add',()=>form());on('due',()=>{view='due';render()});on('out',()=>{view='list';signOut(auth)})}
+  app.querySelectorAll('[data-id]').forEach(el=>{el.onclick=()=>{cur=el.dataset.id;view='one';say();render()};el.onkeydown=e=>e.key==='Enter'&&el.click()});
+  $('q').oninput=e=>app.querySelectorAll('[data-id]').forEach(el=>el.style.display=el.textContent.includes(e.target.value)?'':'none');
+}
+
+// customers: مالک کا ریکارڈ، views: گاہک کی صرف پڑھنے والی کاپی
+function save(c,oldKey){
+  const {id,...d}=c,b=writeBatch(db),key=d.phone+'_'+d.code;
+  b.set(doc(db,'customers',id),d);
+  if(oldKey&&oldKey!==key) b.delete(doc(db,'views',oldKey));
+  const {code,phone,...pub}=d;
+  b.set(doc(db,'views',key),pub);
+  b.commit().catch(fail);
+}
+
+function one(c){
+  app.innerHTML=summary(c)+`<div class="c">فون: <span dir="ltr">${esc(c.phone)}</span><br>خفیہ کوڈ: <span dir="ltr">${c.code}</span></div>
+  <button id="pay">${rs(Math.min(c.monthly,left(c)))} قسط وصول کریں</button><div id="ask"></div>
+  <button class="y" id="wa">واٹس ایپ یاد دہانی</button><button class="y" id="wc">کوڈ واٹس ایپ پر بھیجیں</button>`
+  +history(c,true)+`<button id="ed">ایڈٹ</button><button class="r" id="del">گاہک حذف کریں</button><button class="y" id="back">واپس</button>`;
+  const confirmBox=(q,yes)=>{$('ask').innerHTML=`<div class="c">${q}<div class="row"><button class="r" id="yes">ہاں</button><button id="no">نہیں</button></div></div>`;on('yes',yes);on('no',()=>$('ask').innerHTML='');$('ask').scrollIntoView({block:'center'})};
+  $('pay').disabled=left(c)<=0;
+  on('pay',()=>confirmBox('قسط وصول ہوئی؟',()=>save({...c,payments:[...c.payments,{amt:Math.min(c.monthly,left(c)),date:new Date().toLocaleDateString('en-GB')}]})));
+  app.querySelectorAll('[data-off]').forEach(b=>b.onclick=()=>confirmBox('کیا یہ قسط غلطی سے درج ہوئی؟',()=>save({...c,payments:c.payments.map((p,i)=>i==b.dataset.off?{...p,off:true}:p)})));
+  const wa=t=>window.open('https://wa.me/'+c.phone.replace(/^0/,'92')+'?text='+encodeURIComponent(t),'_blank');
+  on('wa',()=>wa(`السلام علیکم ${c.name}، آپ کی ${rs(c.monthly)} کی قسط ہر ماہ کی ${c.day} تاریخ کو ہے۔ باقی رقم ${rs(left(c))}۔ شکریہ، MAS Electronics`));
+  on('wc',()=>wa(`السلام علیکم ${c.name}، اپنا حساب یہاں دیکھیں: ${location.origin+location.pathname}#customer\nخفیہ کوڈ: ${c.code}\nیہ کوڈ کسی کو نہ دیں۔ MAS Electronics`));
+  on('ed',()=>form(c));
+  on('del',()=>confirmBox('گاہک اور اس کا پورا حساب حذف کریں؟',()=>{const b=writeBatch(db);b.delete(doc(db,'customers',c.id));b.delete(doc(db,'views',c.phone+'_'+c.code));view='list';b.commit().catch(fail)}));
+  on('back',()=>{view='list';say();render()});
+}
+
+function newCode(){
+  const a='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  return [...crypto.getRandomValues(new Uint32Array(8))].map(n=>a[n%a.length]).join('');
+}
+
+function form(c){
+  view='form';say();
+  const f=[['name','نام'],['phone','فون نمبر (03…)'],['item','سامان'],['total','کل رقم'],['monthly','ماہانہ قسط'],['day','ہر ماہ کی تاریخ (1 سے 28)']];
+  app.innerHTML=f.map(([k,l])=>`<label>${l}<input id="${k}" value="${esc(c?c[k]:'')}" ${['phone','total','monthly','day'].includes(k)?'inputmode="numeric" dir="ltr"':''}></label>`).join('')+'<button id="ok">محفوظ کریں</button><button class="y" id="no">واپس</button>';
+  on('no',()=>{view=c?'one':'list';say();render()});
+  on('ok',()=>{
+    const v=k=>$(k).value.trim();
+    const d={name:v('name'),phone:v('phone').replace(/\D/g,''),item:v('item'),total:+v('total'),monthly:+v('monthly'),day:+v('day')};
+    if(!d.name||d.phone.length<10||!(d.total>0)||!(d.monthly>0)||!(d.day>=1&&d.day<=28)) return say('تمام خانے درست بھریں، رقم صرف ہندسوں میں لکھیں');
+    const n=c?{...c,...d}:{id:doc(collection(db,'customers')).id,...d,code:newCode(),payments:[]};
+    cur=n.id;view='one';say();
+    save(n,c&&c.phone+'_'+c.code);
+    render();
+  });
+}
+
+start().catch(fail);
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
